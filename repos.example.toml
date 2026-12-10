@@ -1,0 +1,27 @@
+# Example manifest. The real file is `repos.toml` next to this one; it is
+# yours and is not kept in git. Usually you do not write it by hand:
+#
+#   ./import.sh <group> <directory> [--depth N]
+#
+[[group]]
+name = "personal"
+root = "~/src"
+
+  [[group.repos]]
+  name = "my-app"
+  upstream = "https://github.com/me/my-app"
+
+  [[group.repos]]
+  name = "tools"
+  upstream = "git@github.com:me/tools.git"
+  dir = "tools" # only when the folder is not called like `name`
+  cmd = "lazygit" # only when the bottom window should not run opencode
+
+[[group]]
+name = "third-party"
+root = "~/src/upstream"
+
+  [[group.repos]]
+  name = "acme/lib"
+  upstream = "https://codeberg.org/acme/lib"
+  dir = "acme/lib" # a repository nested below the root

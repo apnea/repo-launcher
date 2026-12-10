@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Build and install repo-launcher. Safe to re-run, for example after `git pull`.
+#
+# Installs:
+#   ~/.local/bin/repo-launcher
+#   ~/.config/systemd/user/repo-launcher.service   (started now and at every login)
+#
+# Does not touch repos.toml.
+#
+# The page is served from this directory, so keep the checkout where it is.
+set -euo pipefail
+
+PORT="${REPO_LAUNCHER_PORT:-4747}"
+cd "$(dirname "$0")"
+CHECKOUT="$PWD"
+
+step() { printf '\n== %s\n' "$*"; }
+
+# 1. A Rust toolchain. If cargo is missing, rustup is installed into ~/.cargo (no root needed).
+if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+if ! command -v cargo >/dev/null 2>&1; then
+    step "Installing Rust into ~/.cargo (rustup, minimal profile)"
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    # shellcheck disable=SC1091
+    . "$HOME/.cargo/env"
+fi
+
+# 2. Build.
+step "Building"
+cargo build --release --locked
+
+# 3. Binary.
+BIN="$HOME/.local/bin/repo-launcher"
+step "Installing $BIN"
+install -Dm755 target/release/repo-launcher "$BIN"
+
+# 4. Service.
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "There is no systemd user session here, so the service cannot be installed." >&2
+    echo "Start the page by hand with: $BIN serve --port $PORT" >&2
+    exit 1
+fi
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UNIT="$UNIT_DIR/repo-launcher.service"
+step "Installing $UNIT"
+mkdir -p "$UNIT_DIR"
+# Fill in the @NAME@ placeholders of the unit template, one line at a line.
+render() {
+    local template="$1" line pair name value
+    shift
+    while IFS= read -r line || [ -n "$line" ]; do
+        for pair in "$@"; do
+            name="${pair%%=*}"
+            value="${pair#*=}"
+            line="${line//"@$name@"/$value}"
+        done
+        printf '%s\n' "$line"
+    done < "$template"
+}
+render packaging/repo-launcher.service "BIN=$BIN" "HOME=$CHECKOUT" "PORT=$PORT" > "$UNIT"
+
+step "Starting the service"
+systemctl --user daemon-reload
+systemctl --user enable repo-launcher.service >/dev/null 2>&1
+systemctl --user restart repo-launcher.service
+
+# 5. Check that it answers.
+for _ in $(seq 1 50); do
+    if curl -fsS "http://127.0.0.1:$PORT/api/repos" >/dev/null 2>&1; then
+        step "Ready"
+        echo "Bookmark: http://127.0.0.1:$PORT/"
+        echo "The page is served from $CHECKOUT, so 'git pull' there updates it."
+        exit 0
+    fi
+    sleep 0.1
+done
+echo "The service did not answer on port $PORT." >&2
+echo "Look at: journalctl --user -u repo-launcher -n 20" >&2
+exit 1

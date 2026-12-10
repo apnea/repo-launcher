@@ -1,0 +1,17 @@
+[Unit]
+Description=Repo launcher page
+# Start and stop together with the graphical session: the launcher needs the
+# session's WAYLAND_DISPLAY, and a value left over from an earlier login must
+# not survive into the next one.
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+# The paths and the port below are filled in by install.sh.
+ExecStart="@BIN@" serve --port @PORT@
+Environment="REPO_LAUNCHER_HOME=@HOME@"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

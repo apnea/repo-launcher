@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Repos</title>
+<style>
+  :root {
+    --bg: #16161e; --panel: #1f2335; --text: #c0caf5; --dim: #737aa2;
+    --accent: #7aa2f7; --ok: #9ece6a; --warn: #e0af68; --error: #f7768e;
+    --line: #2f334d;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f4f8; --panel: #ffffff; --text: #1f2335; --dim: #5b6285;
+      --accent: #2959c6; --ok: #3b7a1f; --warn: #946200; --error: #b3261e;
+      --line: #d5d9e8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 1; background: var(--bg);
+    display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+    padding: 14px 20px 10px; border-bottom: 1px solid var(--line);
+  }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  h2 {
+    font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--dim); margin: 22px 0 8px;
+  }
+  h2 span { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 8px; }
+  main { padding: 0 20px  24px; max-width: 1400px; }
+  #filter {
+    flex: 1 1 220px; max-width: 420px; padding: 7px 11px;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--panel); color: var(--text); font: inherit;
+  }
+  #filter:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+  .repo {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    padding: 11px 13px; text-align: left; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 10px;
+    background: var(--panel); color: var(--text); font: inherit;
+  }
+  .repo:hover:not(:disabled) { border-color: var(--accent); }
+  .repo:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .repo:disabled { cursor: not-allowed; opacity: .55; }
+  .repo:disabled, .repo.busy { pointer-events: none; }
+  .repo .name { font-weight: 600; word-break: break-all; }
+  .repo .hint { font-size: 12px; color: var(--dim); }
+  .repo .hint.clone { color: var(--warn); }
+  .empty { color: var(--dim); padding: 28px 0; }
+  footer {
+    position: sticky; bottom: 0; background: var(--bg);
+    padding: 10px 20px 14px; border-top: 1px solid var(--line);
+  }
+  #status { min-height: 22px; }
+  #status.ok { color: var(--ok); }
+  #status.warn { color: var(--warn); }
+  #status.error { color: var(--error); }
+  details { margin-top: 6px; }
+  summary { color: var(--dim); cursor: pointer; font-size: 13px; }
+  pre {
+    margin: 6px 0 0; padding: 10px; max-height: 240px; overflow: auto;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    font: 12px/1.5 ui-monospace, "Fira Code", monospace; white-space: pre-wrap;
+  }
+  kbd { font: 12px system-ui, sans-serif; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Repos</h1>
+  <input id="filter" type="search" placeholder="Filter (press / to jump here)" autocomplete="off" autofocus>
+  <kbd>Clicking a repo switches to a new workspace.</kbd>
+</header>
+<main>
+  <div id="groups"></div>
+</main>
+<footer>
+  <div id="status" role="status" aria-live="polite"></div>
+  <details id="log-details" hidden>
+    <summary>Show what happened</summary>
+    <pre id="log"></pre>
+  </details>
+</footer>
+<script>
+'use strict';
+
+const filterBox = document.getElementById('filter');
+const groupsBox = document.getElementById('groups');
+const statusBox = document.getElementById('status');
+const logDetails = document.getElementById('log-details');
+const logBox = document.getElementById('log');
+let busy = false;
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs || {})) node.setAttribute(name, value);
+  for (const child of children) node.append(child);
+  return node;
+}
+
+function say(text, kind) {
+  statusBox.textContent = text;
+  statusBox.className = kind || '';
+}
+
+function showLog(lines) {
+  const text = (lines || []).join('\n');
+  logBox.textContent = text;
+  logDetails.hidden = !text;
+  logDetails.open = false;
+}
+
+function setBusy(value) {
+  busy = value;
+  for (const button of document.querySelectorAll('.repo')) button.disabled = value;
+}
+
+async function load() {
+  let data;
+  try {
+    const response = await fetch('api/repos', { cache: 'no-store' });
+    data = await response.json();
+    if (!response.ok || data.ok === false) throw new Error(data.error || response.statusText);
+  } catch (error) {
+    groupsBox.replaceChildren(el('p', { class: 'empty' }, 'The list of repos cannot be read: ' + error.message));
+    return;
+  }
+  render(data.groups);
+}
+
+function hint(repo) {
+  if (repo.state === 'blocked') return ['exists, but is not a git repository', ''];
+  if (repo.state === 'clone') return ['not checked out yet: cloned on first open', 'clone'];
+  return [repo.path, ''];
+}
+
+function render(groups) {
+  if (!groups.length) {
+    groupsBox.replaceChildren(el('p', { class: 'empty' },
+      'repos.toml lists no repos yet. Fill a group from a directory: ./import.sh <group> <directory>'));
+    return;
+  }
+  const sections = groups.map((group) => {
+    const buttons = group.repos.map((repo) => {
+      const [text, kind] = hint(repo);
+      const button = el('button',
+        { class: 'repo', type: 'button', title: repo.upstream, 'data-search': (group.name + ' ' + repo.name).toLowerCase() },
+        el('span', { class: 'name' }, repo.name),
+        el('span', { class: 'hint ' + kind }, text));
+      if (repo.state === 'blocked') {
+        button.disabled = true;
+      } else {
+        button.addEventListener('click', () => open(group.name, repo.name));
+      }
+      return button;
+    });
+    return el('section', { class: 'group', 'data-search': group.name.toLowerCase() },
+      el('h2', {}, group.name, el('span', {}, group.root)), el('div', { class: 'grid' }, ...buttons));
+  });
+  groupsBox.replaceChildren(...sections);
+  applyFilter();
+}
+
+function applyFilter() {
+  const query = filterBox.value.trim().toLowerCase();
+  for (const button of document.querySelectorAll('.repo')) button.hidden = !button.dataset.search.includes(query);
+  for (const section of document.querySelectorAll('.group')) {
+    section.hidden = ![...section.querySelectorAll('.repo')].some((button) => !button.hidden);
+  }
+}
+
+async function open(group, name) {
+  if (busy) return;
+  setBusy(true);
+  say('Opening ' + name + ' …');
+  logDetails.hidden = true;
+  try {
+    const response = await fetch('api/launch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo: name, group }),
+    });
+    const data = await response.json();
+    if (data.ok) {
+      say(name + ' is open (' + data.seconds + ' s)' + (data.layoutOk ? '' : ', but the windows are not in the intended layout'),
+          data.layoutOk ? 'ok' : 'warn');
+    } else {
+      say(name + ' could not be opened: ' + data.error, 'error');
+    }
+    showLog(data.log);
+  } catch (error) {
+    say(name + ' could not be opened: ' + error.message, 'error');
+  }
+  setBusy(false);
+  await load();
+}
+
+filterBox.addEventListener('input', applyFilter);
+filterBox.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && filterBox.value) {
+    filterBox.value = '';
+    applyFilter();
+    event.stopPropagation();
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === '/' && document.activeElement !== filterBox && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+    event.preventDefault();
+    filterBox.focus();
+  }
+});
+
+load();
+</script>
+</body>
+</html>
