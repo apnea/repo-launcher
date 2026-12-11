@@ -1,0 +1,54 @@
+name: release
+
+# A tag build: same provenance as the fleet (Fedora), no build needed on
+# the machines that install it. See "Install without building" in the README.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:45
+    steps:
+      - name: Install build tools
+        run: |
+          dnf install -y git gcc curl gh
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Assemble the bundle
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          DIR="repo-launcher-${TAG}-x86_64-linux"
+          mkdir "$DIR"
+          cp target/release/repo-launcher "$DIR/"
+          cp packaging/repo-launcher.service "$DIR/"
+          cp install-release.sh "$DIR/"
+          cp repos.example.toml "$DIR/"
+          echo "$TAG" > "$DIR/VERSION"
+          tar czf "$DIR.tar.gz" "$DIR"
+          sha256sum "$DIR.tar.gz" > "$DIR.tar.gz.sha256"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --generate-notes \
+            "repo-launcher-${TAG}-x86_64-linux.tar.gz" \
+            "repo-launcher-${TAG}-x86_64-linux.tar.gz.sha256"

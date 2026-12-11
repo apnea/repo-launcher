@@ -40,6 +40,27 @@ starts a small user service, and prints the address to bookmark:
 Run `./install.sh` again after `git pull` to update. It never overwrites your
 declaration.
 
+## Install without building
+
+For other machines of the same kind (Fedora, COSMIC), a release carries a
+ready binary and a small installer:
+
+    gh release download --repo apnea/repo-launcher --pattern 'repo-launcher-*.tar.gz'
+    tar xzf repo-launcher-*-x86_64-linux.tar.gz
+    cd repo-launcher-*-x86_64-linux
+    ./install-release.sh
+
+Without the GitHub CLI, download the tarball from the
+[releases page](https://github.com/apnea/repo-launcher/releases) by hand
+(verify with the `.sha256` file next to it). To carry your declaration along,
+pass it — a local path or an https:// URL:
+
+    ./install-release.sh ~/.config/repo-launcher/repos.toml
+
+A declaration already on the machine is never overwritten; without one, the
+page shows its usual hint. The checkout, Rust and cargo are not needed —
+only the requirements above, on the machine itself.
+
 The page is compiled into the binary, and your declaration lives at
 `~/.config/repo-launcher/repos.toml` — the checkout is only needed to build.
 If a `repos.toml` is found in the checkout when installing, `install.sh` moves
