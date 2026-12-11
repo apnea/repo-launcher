@@ -9,6 +9,10 @@ After=graphical-session.target
 [Service]
 # The paths and the port below are filled in by install.sh.
 ExecStart="@BIN@" serve --port @PORT@
+# The launcher spawns Codium, Ghostty and opencode as its children; killing
+# the whole group on restart would close the user's windows. Only the
+# launcher itself belongs to the service; spawned apps are left running.
+KillMode=process
 Restart=on-failure
 RestartSec=2
 
