@@ -1,20 +1,22 @@
 //! The local web page and its two endpoints.
 //!
 //! Bound to loopback only. The one thing it can do on request is launch a repo
-//! that is named in the manifest, so a page can never make it run an arbitrary
-//! command. Cross-site requests are turned away three ways: the `Host` must be
-//! ours, the body must be JSON (which forces a CORS preflight that is never
+//! shown on the page, so a page can never make it run an arbitrary command.
+//! Cross-site requests are turned away three ways: the `Host` must be ours,
+//! the body must be JSON (which forces a CORS preflight that is never
 //! answered), and browsers' own origin hints must say "same origin".
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::config::{self, LocalState, Manifest};
-use crate::{launch, Logger};
+use crate::config::{self, LocalState};
+use crate::launch;
+use crate::watch::Watch;
+use crate::Logger;
 
 pub const DEFAULT_PORT: u16 = 4747;
 /// Requests larger than this are rejected without being read.
@@ -23,7 +25,9 @@ const MAX_BODY: usize = 64 * 1024;
 type Reply = Result<(u16, String, &'static str), (u16, String)>;
 
 /// Serve the page and the API until the process is stopped.
-pub fn serve(home: PathBuf, port: u16) -> Result<(), String> {
+///
+/// A scan thread keeps `watch` current; requests only read its latest view.
+pub fn serve(home: PathBuf, port: u16, watch: Arc<Watch>) -> Result<(), String> {
     let server = Server::http(("127.0.0.1", port))
         .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
     eprintln!(
@@ -33,17 +37,17 @@ pub fn serve(home: PathBuf, port: u16) -> Result<(), String> {
     // Only one launch at a time: two would race for the same spare workspace.
     let launching = Mutex::new(());
     for request in server.incoming_requests() {
-        handle(request, &home, port, &launching);
+        handle(request, &home, port, &launching, &watch);
     }
     Ok(())
 }
 
-fn handle(mut request: Request, home: &Path, port: u16, launching: &Mutex<()>) {
+fn handle(mut request: Request, home: &Path, port: u16, launching: &Mutex<()>, watch: &Arc<Watch>) {
     let path = request.url().split('?').next().unwrap_or("").to_string();
     let reply = match (request.method().clone(), path.as_str()) {
         (Method::Get, "/") | (Method::Get, "/index.html") => page(home),
-        (Method::Get, "/api/repos") => repos(home),
-        (Method::Post, "/api/launch") => launch_request(&mut request, home, port, launching),
+        (Method::Get, "/api/repos") => repos(watch),
+        (Method::Post, "/api/launch") => launch_request(&mut request, port, launching, watch),
         _ => Err((404, "there is nothing here".into())),
     };
     let (status, body, content_type) = match reply {
@@ -54,7 +58,6 @@ fn handle(mut request: Request, home: &Path, port: u16, launching: &Mutex<()>) {
             "application/json; charset=utf-8",
         ),
     };
-    // Read again on every request, so a `git pull` shows up on the next reload.
     let headers = vec![
         Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).expect("static header"),
         Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).expect("static header"),
@@ -76,25 +79,24 @@ fn page(home: &Path) -> Reply {
     }
 }
 
-fn repos(home: &Path) -> Reply {
-    let manifest = config::load(home).map_err(|e| (500, e))?;
-    let groups: Vec<_> = manifest
-        .groups
+fn repos(watch: &Arc<Watch>) -> Reply {
+    let view = watch.view();
+    let sections: Vec<_> = view
+        .sections
         .iter()
-        .map(|group| {
-            let repos: Vec<_> = group
+        .map(|section| {
+            let repos: Vec<_> = section
                 .repos
                 .iter()
                 .map(|repo| {
-                    let path = config::repo_path(group, repo);
                     json!({
                         "name": repo.name,
                         "upstream": repo.upstream,
                         "cmd": repo.bottom_cmd(),
-                        "path": path.display().to_string(),
+                        "path": repo.path.display().to_string(),
                         // "repo": checked out, "clone": will be cloned on first launch,
                         // "blocked": exists but is not a repository.
-                        "state": match config::local_state(&path) {
+                        "state": match config::local_state(&repo.path) {
                             LocalState::Repo => "repo",
                             LocalState::Clone => "clone",
                             LocalState::Blocked => "blocked",
@@ -102,21 +104,26 @@ fn repos(home: &Path) -> Reply {
                     })
                 })
                 .collect();
-            json!({ "name": group.name, "root": group.root, "repos": repos })
+            json!({ "name": section.name, "repos": repos })
         })
         .collect();
-    Ok((
-        200,
-        json!({ "ok": true, "groups": groups }).to_string(),
-        "application/json; charset=utf-8",
-    ))
+    let mut body = json!({ "ok": true, "interval": view.interval, "sections": sections });
+    if let Some(problem) = watch.problem() {
+        body["declarationError"] = json!(problem);
+    }
+    Ok((200, body.to_string(), "application/json; charset=utf-8"))
 }
 
 fn is_our_host(host: &str, port: u16) -> bool {
     host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
 }
 
-fn launch_request(request: &mut Request, home: &Path, port: u16, launching: &Mutex<()>) -> Reply {
+fn launch_request(
+    request: &mut Request,
+    port: u16,
+    launching: &Mutex<()>,
+    watch: &Arc<Watch>,
+) -> Reply {
     let headers = request.headers();
     let get = |name: &str| -> Option<&str> {
         headers
@@ -172,18 +179,14 @@ fn launch_request(request: &mut Request, home: &Path, port: u16, launching: &Mut
     let Some(repo) = text("repo").filter(|r| !r.is_empty()) else {
         return Err((400, "the request needs a \"repo\" name".into()));
     };
-    let group = text("group").filter(|g| !g.is_empty());
+    let section = text("section").filter(|g| !g.is_empty());
 
     let Ok(_guard) = launching.try_lock() else {
         return Err((409, "another launch is still running".into()));
     };
-    let manifest: Manifest = match config::load(home) {
-        Ok(manifest) => manifest,
-        Err(e) => return Err((500, e)),
-    };
     let mut log = Logger::new(false);
     let started = std::time::Instant::now();
-    let result = launch::launch(&manifest, &repo, group.as_deref(), &mut log);
+    let result = launch::launch(&watch.view(), &repo, section.as_deref(), &mut log);
     let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
     let (status, body) = match result {
         Ok(outcome) => {

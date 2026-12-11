@@ -1,4 +1,9 @@
 /target
 
-# Your own list of repos; fill it with import.sh. Not kept in git.
+# Your own declaration of what to watch; it is yours and not kept in git.
 /repos.toml
+/repos.toml.bak
+
+# Local agent-session data.
+/.opencode/
+

@@ -21,7 +21,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::config::{self, Group, LocalState, Manifest, Repo};
+use crate::config::{self, LocalState};
+use crate::view::{self, Entry, View};
 use crate::wayland::{Geometry, Session, Window};
 use crate::Logger;
 
@@ -54,17 +55,17 @@ pub struct Outcome {
 
 /// Make sure the repo is checked out, then open the workspace for it.
 pub fn launch(
-    manifest: &Manifest,
+    view: &View,
     repo: &str,
-    group: Option<&str>,
+    section: Option<&str>,
     log: &mut Logger,
 ) -> Result<Outcome, String> {
-    let (group, repo) = config::find(manifest, repo, group)?;
-    let (path, cloned) = ensure_checkout(group, repo, log)?;
+    let (_, entry) = view::find(view, repo, section)?;
+    let (path, cloned) = ensure_checkout(entry, log)?;
 
     let mut session = Session::connect(BUDGET)?;
     session.settle();
-    let (layout_ok, windows) = open_workspace(&mut session, &path, repo.bottom_cmd(), log)?;
+    let (layout_ok, windows) = open_workspace(&mut session, &path, entry.bottom_cmd(), log)?;
     Ok(Outcome {
         path,
         cloned,
@@ -74,26 +75,22 @@ pub fn launch(
 }
 
 /// Clone the repo if it is missing. An existing checkout is never touched.
-pub fn ensure_checkout(
-    group: &Group,
-    repo: &Repo,
-    log: &mut Logger,
-) -> Result<(PathBuf, bool), String> {
-    let path = config::repo_path(group, repo);
+pub fn ensure_checkout(entry: &Entry, log: &mut Logger) -> Result<(PathBuf, bool), String> {
+    let path = entry.path.clone();
     match config::local_state(&path) {
         LocalState::Repo => Ok((path, false)),
         LocalState::Clone => {
             log.log(format!(
                 "{} does not exist yet; cloning {}",
                 path.display(),
-                repo.upstream
+                entry.upstream
             ));
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("{}: {e}", parent.display()))?;
             }
             run_git(
-                &["clone", &repo.upstream, &path.to_string_lossy()],
+                &["clone", &entry.upstream, &path.to_string_lossy()],
                 CLONE_TIMEOUT,
                 log,
             )?;

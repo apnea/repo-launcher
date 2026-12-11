@@ -1,27 +1,26 @@
-# Example manifest. The real file is `repos.toml` next to this one; it is
-# yours and is not kept in git. Usually you do not write it by hand:
+# Example declaration. The real file is `repos.toml` next to this one; it is
+# yours and is not kept in git. The app reads it every scan and never writes it.
 #
-#   ./import.sh <group> <directory> [--depth N]
+# `interval` is the seconds between scans; the default is 5.
 #
-[[group]]
-name = "personal"
-root = "~/src"
+# Each [[tree]] is one directory tree to watch for git repositories. Found
+# repositories appear on the page under a section named after the folders
+# they sit in; a repository at the tree's root itself appears under the
+# tree's `name`.
 
-  [[group.repos]]
+interval = 5
+
+[[tree]]
+name = "home"
+root = "~"
+
+[[tree]]
+root = "/mnt/data/work"
+
+  # A declared repository: offered even while it is not on disk yet.
+  # It is cloned on first launch, and `cmd` replaces the default bottom
+  # window command (`opencode`).
+  [[tree.repos]]
   name = "my-app"
   upstream = "https://github.com/me/my-app"
-
-  [[group.repos]]
-  name = "tools"
-  upstream = "git@github.com:me/tools.git"
-  dir = "tools" # only when the folder is not called like `name`
-  cmd = "lazygit" # only when the bottom window should not run opencode
-
-[[group]]
-name = "third-party"
-root = "~/src/upstream"
-
-  [[group.repos]]
-  name = "acme/lib"
-  upstream = "https://codeberg.org/acme/lib"
-  dir = "acme/lib" # a repository nested below the root
+  cmd = "lazygit"

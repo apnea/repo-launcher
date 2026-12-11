@@ -2,11 +2,14 @@
 //! workspace with a shell, Codium and a second terminal window.
 //!
 //! `repos.toml` and `web/` are read from the checkout this binary belongs to
-//! (`REPO_LAUNCHER_HOME`, or the current directory).
+//! (`REPO_LAUNCHER_HOME`, or the current directory). The manifest declares
+//! which trees to watch; the page is rebuilt from disk on every scan.
 
 mod config;
 mod launch;
 mod server;
+mod view;
+mod watch;
 mod wayland;
 
 use std::path::PathBuf;
@@ -16,13 +19,13 @@ const USAGE: &str = "\
 usage: repo-launcher <command>
 
   serve [--port N]                 the web page (default port 4747)
-  launch <repo> [--group G]        open the tiled workspace for a repo
-  import <group> <dir> [--depth N] fill one group of repos.toml from a directory
-  list                             show the manifest and what is checked out
+  launch <repo> [--section S]      open the tiled workspace for a repo
+  list                             show everything on the page right now
   info                             show workspaces and windows (read-only)
 
 Options: --home <dir>  where repos.toml and web/ live (default: REPO_LAUNCHER_HOME, or .)
-A repo can be written as group/name when the name exists in several groups.";
+Repos are discovered by watching the trees in repos.toml; edit that file to
+watch more. If a name exists in several sections, name the section.";
 
 /// Collects log lines and, for command-line use, echoes them.
 pub struct Logger {
@@ -79,7 +82,6 @@ fn main() {
     let result = match command {
         Some("serve") => serve(&args[1..]),
         Some("launch") => launch_cmd(&args[1..]),
-        Some("import") => import_cmd(&args[1..]),
         Some("list") => list(),
         Some("info") => info(),
         Some("help") | Some("--help") | None => {
@@ -137,16 +139,23 @@ fn serve(args: &[String]) -> Result<(), String> {
             home.display()
         ));
     }
-    server::serve(home, port)
+    let watch = watch::start(home.clone());
+    server::serve(home, port, watch)
+}
+
+/// One scan, for the commands that run and exit.
+fn scanned() -> Result<view::Report, String> {
+    let declaration = config::load(&config::home())?;
+    Ok(view::build(&declaration))
 }
 
 fn launch_cmd(args: &[String]) -> Result<(), String> {
-    let (positional, options) = options(args, &["--group"]);
+    let (positional, options) = options(args, &["--section"]);
     let Some(repo) = positional.first().cloned() else {
         return Err(format!("launch needs a repo name\n\n{USAGE}"));
     };
-    let group = value_of(&options, "--group")?;
-    let manifest = config::load(&config::home())?;
+    let section = value_of(&options, "--section")?;
+    let report = scanned()?;
     let mut log = Logger::new(true);
     // Last resort so a stuck launch can never hold the terminal forever.
     std::thread::spawn(|| {
@@ -154,7 +163,7 @@ fn launch_cmd(args: &[String]) -> Result<(), String> {
         eprintln!("repo-launcher: giving up, the launch took too long");
         std::process::exit(3);
     });
-    let outcome = launch::launch(&manifest, &repo, group.as_deref(), &mut log)?;
+    let outcome = launch::launch(&report.view, &repo, section.as_deref(), &mut log)?;
     eprintln!(
         "repo-launcher: {} opened in {} s{}",
         repo,
@@ -168,55 +177,21 @@ fn launch_cmd(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn import_cmd(args: &[String]) -> Result<(), String> {
-    let (positional, opts) = options(args, &["--depth"]);
-    let depth = match value_of(&opts, "--depth")? {
-        Some(value) => value
-            .parse::<usize>()
-            .ok()
-            .filter(|d| *d > 0)
-            .ok_or("--depth needs a positive number")?,
-        None => config::DEFAULT_IMPORT_DEPTH,
-    };
-    let [group, directory] = &positional[..] else {
-        return Err("usage: repo-launcher import <group> <directory> [--depth N]".to_string());
-    };
-    let report = config::import(&config::home(), group, directory, depth)?;
-    println!(
-        "group {:?} ({}): {} repos in {}",
-        report.group,
-        directory,
-        report.repos.len(),
-        report.manifest.display()
-    );
-    for name in &report.repos {
-        println!("  {name}");
-    }
-    for name in &report.added {
-        println!("  added {name}");
-    }
-    for name in &report.removed {
-        println!("  removed {name} (not on disk any more)");
-    }
-    for name in &report.skipped {
-        println!("  skipped {name} (no origin remote)");
-    }
-    Ok(())
-}
-
 fn list() -> Result<(), String> {
-    let home = config::home();
-    let manifest = config::load(&home)?;
-    if manifest.groups.is_empty() {
+    let report = scanned()?;
+    if report.view.sections.is_empty() {
         println!(
-            "{} lists no repos yet; fill a group with: ./import.sh <group> <directory>",
-            config::manifest_path(&home).display()
+            "{} watches no trees yet; add one:\n\n  [[tree]]\n  root = \"~/src\"\n",
+            config::manifest_path(&config::home()).display()
         );
     }
-    for group in &manifest.groups {
-        println!("{} ({})", group.name, group.root);
-        for repo in &group.repos {
-            let state = match config::local_state(&config::repo_path(group, repo)) {
+    for warning in &report.warnings {
+        println!("note: {warning}");
+    }
+    for section in &report.view.sections {
+        println!("{}:", section.name);
+        for repo in &section.repos {
+            let state = match config::local_state(&repo.path) {
                 config::LocalState::Repo => "checked out",
                 config::LocalState::Clone => "cloned on first launch",
                 config::LocalState::Blocked => "NOT a git repo",

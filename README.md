@@ -12,7 +12,9 @@ work in:
 ```
 
 It works with any directory tree and any git host (GitHub, Codeberg, GitLab,
-self-hosted). A repo that is not checked out yet is cloned first.
+self-hosted). The launcher watches a set of directory trees, so repositories
+appear on the page when you clone them and disappear when you delete them.
+A repo that is not checked out yet is cloned first.
 
 ## Requirements
 
@@ -40,29 +42,48 @@ Run `./install.sh` again after `git pull` to update. It never touches
 
 The page is served from the checkout, so keep the directory where it is.
 
-## Fill the page
+## Tell it what to watch
 
-`repos.toml` lists the repos. Fill a group from a directory tree:
+`repos.toml` declares which trees to watch. The launcher scans them every few
+seconds and keeps the page in sync by itself:
 
+```toml
+interval = 5        # seconds between scans
+
+[[tree]]
+name = "home"       # section for repos at the root itself (e.g. a yadm repo)
+root = "~"
+
+[[tree]]
+root = "/mnt/data/work"
 ```
-./import.sh personal ~/src
-./import.sh upstream ~/src/upstream --depth 2
+
+- Every git repository with an `origin` remote inside a tree is listed —
+  down five folder levels deep. Repositories are never descended into, so
+  vendored clones and submodules inside a repo are not listed.
+- Each repository appears under a section named after the folders it sits
+  in: `~/src/cepat` lands in section `src`, `~/src/upstream/lib` in
+  section `src/upstream`. Sections follow the disk; no configuration.
+- A repository without an `origin` remote is not listed.
+- Trees may sit on different disks. Two trees that overlap are merged;
+  the first tree to find a repository wins.
+- The launcher never writes `repos.toml`. To watch more, add a tree.
+  To always offer a repository — even before it is cloned — declare it:
+
+```toml
+  [[tree.repos]]
+  name = "my-app"
+  upstream = "https://github.com/me/my-app"
+  cmd = "lazygit"   # only when the bottom window should not run opencode
 ```
 
-- Each group is one section of buttons and one directory tree.
-- Without `--depth`, only direct children are looked at. With `--depth 2`,
-  repositories nested one level deeper are found too.
-- Repositories without an `origin` remote are skipped and reported.
-- Re-running an import rewrites only that group. Repos that are no longer on
-  disk are dropped from it; everything else in the file is left as it is.
-
-`repos.toml` is yours and is not kept in this repository;
-`repos.example.toml` shows its format. To carry your list to another machine,
-copy the file, or run the imports there again.
+A declared repository that is not on disk yet shows "cloned on first open"
+and is cloned when you click it. `repos.example.toml` shows the full format.
 
 ## Use
 
-Open the bookmark, type in the filter if you have many repos, click a repo.
+Open the bookmark and click a repo; the page refreshes itself every scan.
+Type in the filter if you have many repos.
 
 1. The compositor switches to its empty trailing workspace and tiling is
    switched on.
@@ -71,44 +92,50 @@ Open the bookmark, type in the filter if you have many repos, click a repo.
 4. The shell is focused again and a second Ghostty window opens below it,
    running `opencode` in the repo.
 
-The page shows what happened for each click ("Show what happened"). A repo
-whose folder does not exist yet shows "cloned on first open".
+The page shows what happened for each click ("Show what happened").
 
 From a terminal, the same works without the page:
 
 ```
-repo-launcher launch cepat
+repo-launcher launch cepat                    # name is enough when unique
+repo-launcher launch lib --section src/upstream
 ```
 
 ## The manifest
 
 ```toml
-[[group]]
-name = "personal"
-root = "~/src"
+interval = 5
 
-  [[group.repos]]
-  name = "cepat"
-  upstream = "https://github.com/apnea/cepat"
+[[tree]]
+name = "home"
+root = "~"
 
-  [[group.repos]]
-  name = "ssd-test"
-  upstream = "git@github.com:apnea/ssd-bench.git"
+  [[tree.repos]]
+  name = "my-app"
+  upstream = "https://github.com/me/my-app"
   cmd = "lazygit"
 ```
 
 | Key | Meaning |
 |---|---|
-| `group.name` | Section heading on the page |
-| `group.root` | Directory tree of the group; `~` is allowed |
-| `repo.name` | Button label and, by default, the folder name under `root` |
+| `interval` | Seconds between scans; default 5 |
+| `tree.root` | Directory tree to watch; `~` is allowed |
+| `tree.name` | Section for repositories at the root itself; default: the root's last path component |
+| `repo.name` | Button label |
 | `repo.upstream` | Any URL `git clone` accepts |
-| `repo.dir` | Optional. Folder name, when it differs from `name` |
+| `repo.dir` | Optional. Folder under the tree root, when it is not `name` |
 | `repo.cmd` | Optional. Command for the bottom window. Default `opencode`. It runs through your shell (`$SHELL -i -l -c`), so it has the same PATH and variables as a command typed in a terminal, and shell syntax works |
 
-If a name exists in several groups, write it as `group/name`.
+A repository that yadm manages (your dotfiles, kept in `$HOME`) is discovered
+automatically when a tree watches the home directory; its button is labelled
+`yadm`.
 
 ## How it works
+
+A scan walks every tree, finds git repositories, and rebuilds the page's
+list from scratch; scanning reads the remotes from disk and never touches
+the network. The declaration is re-read on every scan, so edits to
+`repos.toml` take effect without a restart.
 
 Everything on the desktop goes through the compositor; no keystrokes are
 synthesized. The order of the steps matters: the compositor tiles each new
@@ -116,7 +143,7 @@ window next to the focused one, stacking top/bottom when that window is taller
 than wide. Hence shell, Codium, then (shell focused again) the bottom window.
 
 The web page is served by the same binary, on `127.0.0.1` only. The one thing
-it can do on request is launch a repo named in `repos.toml`; it cannot run
+it can do on request is launch a repo shown on the page; it cannot run
 anything else. Requests from other sites are refused.
 
 Files it creates: `~/.local/bin/repo-launcher` and

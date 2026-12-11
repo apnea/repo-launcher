@@ -134,7 +134,17 @@ async function load() {
     groupsBox.replaceChildren(el('p', { class: 'empty' }, 'The list of repos cannot be read: ' + error.message));
     return;
   }
-  render(data.groups);
+  const milliseconds = (data.interval || 5) * 1000;
+  if (milliseconds !== intervalMs) schedule(milliseconds);
+  render(data.sections, data.declarationError);
+}
+
+let timer = null;
+let intervalMs = null;
+function schedule(milliseconds) {
+  if (timer) clearInterval(timer);
+  intervalMs = milliseconds;
+  timer = setInterval(() => { if (!busy) load(); }, milliseconds);
 }
 
 function hint(repo) {
@@ -143,30 +153,34 @@ function hint(repo) {
   return [repo.path, ''];
 }
 
-function render(groups) {
-  if (!groups.length) {
-    groupsBox.replaceChildren(el('p', { class: 'empty' },
-      'repos.toml lists no repos yet. Fill a group from a directory: ./import.sh <group> <directory>'));
+function render(sections, problem) {
+  if (!sections.length) {
+    const parts = [];
+    if (problem) parts.push(el('p', { class: 'empty' }, problem));
+    parts.push(el('p', { class: 'empty' },
+      'Nothing is being watched yet. Add a tree to repos.toml:\n\n  [[tree]]\n  root = "~/src"'));
+    groupsBox.replaceChildren(...parts);
     return;
   }
-  const sections = groups.map((group) => {
-    const buttons = group.repos.map((repo) => {
+  const blocks = sections.map((section) => {
+    const buttons = section.repos.map((repo) => {
       const [text, kind] = hint(repo);
       const button = el('button',
-        { class: 'repo', type: 'button', title: repo.upstream, 'data-search': (group.name + ' ' + repo.name).toLowerCase() },
+        { class: 'repo', type: 'button', title: repo.upstream, 'data-search': (section.name + ' ' + repo.name).toLowerCase() },
         el('span', { class: 'name' }, repo.name),
         el('span', { class: 'hint ' + kind }, text));
       if (repo.state === 'blocked') {
         button.disabled = true;
       } else {
-        button.addEventListener('click', () => open(group.name, repo.name));
+        button.addEventListener('click', () => open(section.name, repo.name));
       }
       return button;
     });
-    return el('section', { class: 'group', 'data-search': group.name.toLowerCase() },
-      el('h2', {}, group.name, el('span', {}, group.root)), el('div', { class: 'grid' }, ...buttons));
+    return el('section', { class: 'group', 'data-search': section.name.toLowerCase() },
+      el('h2', {}, section.name), el('div', { class: 'grid' }, ...buttons));
   });
-  groupsBox.replaceChildren(...sections);
+  if (problem) blocks.unshift(el('p', { class: 'empty' }, problem));
+  groupsBox.replaceChildren(...blocks);
   applyFilter();
 }
 
@@ -178,7 +192,7 @@ function applyFilter() {
   }
 }
 
-async function open(group, name) {
+async function open(section, name) {
   if (busy) return;
   setBusy(true);
   say('Opening ' + name + ' …');
@@ -187,7 +201,7 @@ async function open(group, name) {
     const response = await fetch('api/launch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ repo: name, group }),
+      body: JSON.stringify({ repo: name, section }),
     });
     const data = await response.json();
     if (data.ok) {
