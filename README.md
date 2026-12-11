@@ -37,15 +37,19 @@ This builds the binary, installs `~/.local/bin/repo-launcher`, installs and
 starts a small user service, and prints the address to bookmark:
 <http://127.0.0.1:4747/>. The service starts with every login.
 
-Run `./install.sh` again after `git pull` to update. It never touches
-`repos.toml`.
+Run `./install.sh` again after `git pull` to update. It never overwrites your
+declaration.
 
-The page is served from the checkout, so keep the directory where it is.
+The page is compiled into the binary, and your declaration lives at
+`~/.config/repo-launcher/repos.toml` — the checkout is only needed to build.
+If a `repos.toml` is found in the checkout when installing, `install.sh` moves
+it there. `--home <dir>` (or `REPO_LAUNCHER_HOME`) points the launcher at any
+other directory holding a `repos.toml`.
 
 ## Tell it what to watch
 
-`repos.toml` declares which trees to watch. The launcher scans them every few
-seconds and keeps the page in sync by itself:
+`~/.config/repo-launcher/repos.toml` declares which trees to watch. The
+launcher scans them every few seconds and keeps the page in sync by itself:
 
 ```toml
 interval = 5        # seconds between scans
@@ -142,12 +146,14 @@ synthesized. The order of the steps matters: the compositor tiles each new
 window next to the focused one, stacking top/bottom when that window is taller
 than wide. Hence shell, Codium, then (shell focused again) the bottom window.
 
-The web page is served by the same binary, on `127.0.0.1` only. The one thing
+The web page is served by the same binary, on `127.0.0.1` only; it is
+compiled in, so the binary needs no checkout. The one thing
 it can do on request is launch a repo shown on the page; it cannot run
 anything else. Requests from other sites are refused.
 
 Files it creates: `~/.local/bin/repo-launcher` and
-`~/.config/systemd/user/repo-launcher.service`. Nothing else.
+`~/.config/systemd/user/repo-launcher.service`. Nothing else — the
+declaration at `~/.config/repo-launcher/repos.toml` is yours alone.
 
 ## Notes and limits
 

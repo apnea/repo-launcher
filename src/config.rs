@@ -104,12 +104,22 @@ impl Declaration {
 
 // ------------------------------------------------------------------ locations
 
-/// Where `repos.toml` and `web/` live: the checkout of this repository.
+/// Where `repos.toml` lives: `--home`/`REPO_LAUNCHER_HOME` when given,
+/// otherwise `~/.config/repo-launcher`. The page is compiled in, so the
+/// declaration is the only file the launcher needs at runtime.
 pub fn home() -> PathBuf {
     std::env::var_os("REPO_LAUNCHER_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."))
+        .unwrap_or_else(default_home)
+}
+
+/// The per-user home of the declaration.
+pub fn default_home() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| user_home().map(|home| home.join(".config")))
+        .unwrap_or_else(|| PathBuf::from(".config"))
+        .join("repo-launcher")
 }
 
 pub fn user_home() -> Option<PathBuf> {
@@ -152,9 +162,11 @@ pub fn load(home: &Path) -> Result<Declaration> {
 
 pub fn parse(text: &str) -> Result<Declaration> {
     if text.contains("[[group]]") {
-        return Err("this repos.toml is in the old format ([[group]] blocks); \
-                    the launcher now watches [[tree]] blocks instead — see repos.example.toml"
-            .into());
+        return Err(
+            "this repos.toml is in the old format ([[group]] blocks); \
+                    the launcher now watches [[tree]] blocks instead — the README shows the format"
+                .into(),
+        );
     }
     let declaration: Declaration =
         toml::from_str(text).map_err(|e| format!("not valid repos.toml: {e}"))?;

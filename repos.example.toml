@@ -1,5 +1,6 @@
-# Example declaration. The real file is `repos.toml` next to this one; it is
-# yours and is not kept in git. The app reads it every scan and never writes it.
+# Example declaration. The real file lives at
+# ~/.config/repo-launcher/repos.toml; it is yours and is not kept in git.
+# The app reads it on every scan and never writes it.
 #
 # `interval` is the seconds between scans; the default is 5.
 #

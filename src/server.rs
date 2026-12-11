@@ -7,7 +7,6 @@
 //! answered), and browsers' own origin hints must say "same origin".
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
@@ -21,31 +20,30 @@ use crate::Logger;
 pub const DEFAULT_PORT: u16 = 4747;
 /// Requests larger than this are rejected without being read.
 const MAX_BODY: usize = 64 * 1024;
+/// The page, compiled in: the installed binary needs no checkout.
+const PAGE: &str = include_str!("../web/index.html");
 
 type Reply = Result<(u16, String, &'static str), (u16, String)>;
 
 /// Serve the page and the API until the process is stopped.
 ///
 /// A scan thread keeps `watch` current; requests only read its latest view.
-pub fn serve(home: PathBuf, port: u16, watch: Arc<Watch>) -> Result<(), String> {
+pub fn serve(port: u16, watch: Arc<Watch>) -> Result<(), String> {
     let server = Server::http(("127.0.0.1", port))
         .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
-    eprintln!(
-        "repo-launcher: serving {} at http://127.0.0.1:{port}/",
-        home.display()
-    );
+    eprintln!("repo-launcher: serving at http://127.0.0.1:{port}/");
     // Only one launch at a time: two would race for the same spare workspace.
     let launching = Mutex::new(());
     for request in server.incoming_requests() {
-        handle(request, &home, port, &launching, &watch);
+        handle(request, port, &launching, &watch);
     }
     Ok(())
 }
 
-fn handle(mut request: Request, home: &Path, port: u16, launching: &Mutex<()>, watch: &Arc<Watch>) {
+fn handle(mut request: Request, port: u16, launching: &Mutex<()>, watch: &Arc<Watch>) {
     let path = request.url().split('?').next().unwrap_or("").to_string();
     let reply = match (request.method().clone(), path.as_str()) {
-        (Method::Get, "/") | (Method::Get, "/index.html") => page(home),
+        (Method::Get, "/") | (Method::Get, "/index.html") => page(),
         (Method::Get, "/api/repos") => repos(watch),
         (Method::Post, "/api/launch") => launch_request(&mut request, port, launching, watch),
         _ => Err((404, "there is nothing here".into())),
@@ -69,14 +67,8 @@ fn handle(mut request: Request, home: &Path, port: u16, launching: &Mutex<()>, w
     let _ = request.respond(response);
 }
 
-fn page(home: &Path) -> Reply {
-    match std::fs::read_to_string(home.join("web").join("index.html")) {
-        Ok(html) => Ok((200, html, "text/html; charset=utf-8")),
-        Err(e) => Err((
-            500,
-            format!("cannot read {}: {e}", home.join("web/index.html").display()),
-        )),
-    }
+fn page() -> Reply {
+    Ok((200, PAGE.to_string(), "text/html; charset=utf-8"))
 }
 
 fn repos(watch: &Arc<Watch>) -> Reply {

@@ -23,7 +23,7 @@ usage: repo-launcher <command>
   list                             show everything on the page right now
   info                             show workspaces and windows (read-only)
 
-Options: --home <dir>  where repos.toml and web/ live (default: REPO_LAUNCHER_HOME, or .)
+Options: --home <dir>  where repos.toml lives (default: REPO_LAUNCHER_HOME, or ~/.config/repo-launcher)
 Repos are discovered by watching the trees in repos.toml; edit that file to
 watch more. If a name exists in several sections, name the section.";
 
@@ -133,14 +133,8 @@ fn serve(args: &[String]) -> Result<(), String> {
         },
     };
     let home = config::home();
-    if !home.join("web").join("index.html").is_file() {
-        return Err(format!(
-            "{} has no web/index.html; run this from the repository checkout or set REPO_LAUNCHER_HOME",
-            home.display()
-        ));
-    }
-    let watch = watch::start(home.clone());
-    server::serve(home, port, watch)
+    let watch = watch::start(home);
+    server::serve(port, watch)
 }
 
 /// One scan, for the commands that run and exit.

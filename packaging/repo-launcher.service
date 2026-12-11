@@ -9,7 +9,6 @@ After=graphical-session.target
 [Service]
 # The paths and the port below are filled in by install.sh.
 ExecStart="@BIN@" serve --port @PORT@
-Environment="REPO_LAUNCHER_HOME=@HOME@"
 Restart=on-failure
 RestartSec=2
 

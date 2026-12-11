@@ -5,14 +5,16 @@
 #   ~/.local/bin/repo-launcher
 #   ~/.config/systemd/user/repo-launcher.service   (started now and at every login)
 #
-# Does not touch repos.toml.
-#
-# The page is served from this directory, so keep the checkout where it is.
+# Your declaration lives in ~/.config/repo-launcher/repos.toml. If this
+# checkout holds one, it is moved there; a declaration already in place is
+# never overwritten. The checkout is only needed to build.
 set -euo pipefail
 
 PORT="${REPO_LAUNCHER_PORT:-4747}"
 cd "$(dirname "$0")"
 CHECKOUT="$PWD"
+DECL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/repo-launcher"
+DECL="$DECL_DIR/repos.toml"
 
 step() { printf '\n== %s\n' "$*"; }
 
@@ -59,7 +61,15 @@ render() {
         printf '%s\n' "$line"
     done < "$template"
 }
-render packaging/repo-launcher.service "BIN=$BIN" "HOME=$CHECKOUT" "PORT=$PORT" > "$UNIT"
+render packaging/repo-launcher.service "BIN=$BIN" "PORT=$PORT" > "$UNIT"
+
+# 4b. Declaration. Move an old checkout copy to its per-user home; never
+# overwrite one that is already there.
+if [ -f "$CHECKOUT/repos.toml" ] && [ ! -f "$DECL" ]; then
+    step "Moving $CHECKOUT/repos.toml to $DECL"
+    mkdir -p "$DECL_DIR"
+    mv "$CHECKOUT/repos.toml" "$DECL"
+fi
 
 step "Starting the service"
 systemctl --user daemon-reload
@@ -71,7 +81,8 @@ for _ in $(seq 1 50); do
     if curl -fsS "http://127.0.0.1:$PORT/api/repos" >/dev/null 2>&1; then
         step "Ready"
         echo "Bookmark: http://127.0.0.1:$PORT/"
-        echo "The page is served from $CHECKOUT, so 'git pull' there updates it."
+        echo "Your declaration: $DECL"
+        echo "Add a [[tree]] with a root to watch a directory."
         exit 0
     fi
     sleep 0.1
