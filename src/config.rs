@@ -35,8 +35,9 @@ const SKIP_DIRS: &[&str] = &["node_modules", "target", "build", "dist"];
 
 pub type Result<T> = std::result::Result<T, String>;
 
-/// Serializes tests that mutate process env (`HOME`, `PATH`): Rust runs a
-/// crate's tests on parallel threads, and env changes are process-wide.
+/// Serializes tests that mutate process env or spawn PATH-resolved programs
+/// (`git`): env and PATH are process-wide, and Rust runs a crate's tests on
+/// parallel threads.
 #[cfg(test)]
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -455,6 +456,7 @@ root = "~"
 
     #[test]
     fn local_state_tells_the_cases_apart() {
+        let _env = ENV_LOCK.lock().unwrap();
         let base = tmp("state");
         let missing = base.join("missing");
         assert_eq!(local_state(&missing), LocalState::Clone);
@@ -472,6 +474,7 @@ root = "~"
 
     #[test]
     fn scan_finds_nested_repos_and_skips_the_rest() {
+        let _env = ENV_LOCK.lock().unwrap();
         let base = tmp("scan");
         make_repo(&base, "alpha", Some("https://example.com/a/alpha.git"));
         make_repo(

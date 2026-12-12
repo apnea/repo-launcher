@@ -261,6 +261,7 @@ pub fn find<'a>(
 mod tests {
     use super::*;
     use crate::config::parse;
+    use crate::config::ENV_LOCK;
 
     fn tmp(name: &str) -> PathBuf {
         let dir =
@@ -300,6 +301,7 @@ mod tests {
 
     #[test]
     fn sections_follow_the_folder_chain() {
+        let _env = ENV_LOCK.lock().unwrap();
         let base = tmp("sections");
         make_repo(&base, "alpha", Some("https://example.com/a.git"));
         make_repo(&base, "src/cepat", Some("https://example.com/b.git"));
@@ -339,6 +341,7 @@ mod tests {
 
     #[test]
     fn a_repo_at_the_root_lands_in_the_trees_section() {
+        let _env = ENV_LOCK.lock().unwrap();
         let base = tmp("rootrepo");
         make_repo(&base, ".git-holder", None); // ensure base exists as a dir
         std::fs::create_dir_all(&base).unwrap();
@@ -384,6 +387,7 @@ mod tests {
 
     #[test]
     fn a_declared_repo_replaces_the_discovered_one() {
+        let _env = ENV_LOCK.lock().unwrap();
         let base = tmp("replace");
         make_repo(&base, "alpha", Some("https://example.com/a.git"));
         let text = format!(
@@ -401,6 +405,7 @@ mod tests {
 
     #[test]
     fn overlapping_trees_do_not_duplicate_buttons() {
+        let _env = ENV_LOCK.lock().unwrap();
         let base = tmp("overlap");
         make_repo(&base, "src/alpha", Some("https://example.com/a.git"));
         let root = format!("{:?}", base.display().to_string());
@@ -424,6 +429,7 @@ mod tests {
 
     #[test]
     fn find_resolves_names_sections_and_qualifiers() {
+        let _env = ENV_LOCK.lock().unwrap();
         let base = tmp("find");
         make_repo(&base, "src/alpha", Some("https://example.com/a.git"));
         make_repo(&base, "work/alpha", Some("https://example.com/b.git"));
