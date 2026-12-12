@@ -27,6 +27,11 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
+      # Spawned apps (Codium, Ghostty, opencode) survive service restarts only
+      # while the unit keeps this setting; see v0.2.1.
+      - name: Unit template keeps its KillMode
+        run: grep -q '^KillMode=process' packaging/repo-launcher.service
+
       - name: Format
         run: cargo fmt --check
 
