@@ -30,5 +30,5 @@ The `origin` URL of a repository, used to clone it on first launch. A repository
 _Avoid_: remote, source URL
 
 **Blocked**:
-The state of a folder that exists but is neither an empty directory nor a git repository; the launcher will not touch it.
+The state of a folder that exists but is neither an empty directory nor a git repository. The launcher will not touch it. The one exception: if a clone the launcher started fails and leaves a partial folder behind, the launcher removes that folder so the next launch can retry.
 _Avoid_: broken, invalid

@@ -178,7 +178,13 @@ fn launch_request(
     };
     let mut log = Logger::new(false);
     let started = std::time::Instant::now();
-    let result = launch::launch(&watch.view(), &repo, section.as_deref(), &mut log);
+    let result = launch::launch(
+        &watch.view(),
+        &repo,
+        section.as_deref(),
+        launch::DEFAULT_BUDGET,
+        &mut log,
+    );
     let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
     let (status, body) = match result {
         Ok(outcome) => {

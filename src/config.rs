@@ -35,6 +35,11 @@ const SKIP_DIRS: &[&str] = &["node_modules", "target", "build", "dist"];
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// Serializes tests that mutate process env (`HOME`, `PATH`): Rust runs a
+/// crate's tests on parallel threads, and env changes are process-wide.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 // ------------------------------------------------------------------ declaration
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -504,6 +509,7 @@ root = "~"
 
     #[test]
     fn expand_tilde_handles_home() {
+        let _env = ENV_LOCK.lock().unwrap();
         assert_eq!(expand_tilde("/abs/path"), PathBuf::from("/abs/path"));
         std::env::set_var("HOME", "/home/tester");
         assert_eq!(expand_tilde("~/src"), PathBuf::from("/home/tester/src"));
@@ -513,6 +519,7 @@ root = "~"
     #[cfg(unix)]
     #[test]
     fn yadm_makes_home_a_repo() {
+        let _env = ENV_LOCK.lock().unwrap();
         use std::os::unix::fs::PermissionsExt;
 
         let base = tmp("yadm");

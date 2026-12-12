@@ -151,13 +151,13 @@ fn launch_cmd(args: &[String]) -> Result<(), String> {
     let section = value_of(&options, "--section")?;
     let report = scanned()?;
     let mut log = Logger::new(true);
-    // Last resort so a stuck launch can never hold the terminal forever.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(70));
-        eprintln!("repo-launcher: giving up, the launch took too long");
-        std::process::exit(3);
-    });
-    let outcome = launch::launch(&report.view, &repo, section.as_deref(), &mut log)?;
+    let outcome = launch::launch(
+        &report.view,
+        &repo,
+        section.as_deref(),
+        launch::DEFAULT_BUDGET,
+        &mut log,
+    )?;
     eprintln!(
         "repo-launcher: {} opened in {} s{}",
         repo,

@@ -30,8 +30,13 @@ const TERMINAL: &str = "ghostty";
 /// How Ghostty identifies its windows to the compositor.
 const TERMINAL_APP_ID: &str = "com.mitchellh.ghostty";
 const EDITOR: &str = "codium";
-/// Total time one launch may take.
+/// Total time one launch may take, clone included. Both entry points pass it;
+/// `launch` clamps each step to what is left of it.
+pub const DEFAULT_BUDGET: Duration =
+    Duration::from_secs(CLONE_TIMEOUT.as_secs() + BUDGET.as_secs());
+/// Time the compositor part of a launch may take.
 const BUDGET: Duration = Duration::from_secs(55);
+/// Time one clone may take.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// One window of the finished workspace.
@@ -53,17 +58,42 @@ pub struct Outcome {
     pub windows: Vec<Placed>,
 }
 
+/// A clone the launcher started can leave a partial folder behind when it is
+/// killed. That folder was missing or empty before cloning — the launcher owns
+/// it — so remove it instead of leaving a **Blocked** folder the next launch
+/// would refuse to touch. Folders the user made stay untouched.
+fn remove_partial_clone(path: &Path, launcher_owned: bool, log: &mut Logger) {
+    if !launcher_owned || config::local_state(path) != LocalState::Blocked {
+        return;
+    }
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => log.log(format!("removed the partial clone at {}", path.display())),
+        Err(e) => log.log(format!(
+            "could not remove the partial clone at {}: {e}",
+            path.display()
+        )),
+    }
+}
+
 /// Make sure the repo is checked out, then open the workspace for it.
+///
+/// Timing is cooperative: each step is clamped to what is left of `budget` —
+/// the clone at most `CLONE_TIMEOUT`, the compositor part at most `BUDGET`,
+/// and every compositor wait honours that deadline. A raw compositor
+/// round-trip is not clamped, so a hung compositor can still outlast it.
 pub fn launch(
     view: &View,
     repo: &str,
     section: Option<&str>,
+    budget: Duration,
     log: &mut Logger,
 ) -> Result<Outcome, String> {
+    let started = Instant::now();
+    let remaining = || budget.saturating_sub(started.elapsed());
     let (_, entry) = view::find(view, repo, section)?;
-    let (path, cloned) = ensure_checkout(entry, log)?;
+    let (path, cloned) = ensure_checkout(entry, CLONE_TIMEOUT.min(remaining()), log)?;
 
-    let mut session = Session::connect(BUDGET)?;
+    let mut session = Session::connect(BUDGET.min(remaining()))?;
     session.settle();
     let (layout_ok, windows) = open_workspace(&mut session, &path, entry.bottom_cmd(), log)?;
     Ok(Outcome {
@@ -75,7 +105,12 @@ pub fn launch(
 }
 
 /// Clone the repo if it is missing. An existing checkout is never touched.
-pub fn ensure_checkout(entry: &Entry, log: &mut Logger) -> Result<(PathBuf, bool), String> {
+/// The clone must finish inside `timeout`.
+fn ensure_checkout(
+    entry: &Entry,
+    timeout: Duration,
+    log: &mut Logger,
+) -> Result<(PathBuf, bool), String> {
     let path = entry.path.clone();
     match config::local_state(&path) {
         LocalState::Repo => Ok((path, false)),
@@ -89,11 +124,16 @@ pub fn ensure_checkout(entry: &Entry, log: &mut Logger) -> Result<(PathBuf, bool
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("{}: {e}", parent.display()))?;
             }
-            run_git(
+            // Missing or empty: the folder is the launcher's to clean up.
+            let launcher_owned = config::local_state(&path) == LocalState::Clone;
+            if let Err(error) = run_git(
                 &["clone", &entry.upstream, &path.to_string_lossy()],
-                CLONE_TIMEOUT,
+                timeout,
                 log,
-            )?;
+            ) {
+                remove_partial_clone(&path, launcher_owned, log);
+                return Err(error);
+            }
             if config::local_state(&path) != LocalState::Repo {
                 return Err(format!(
                     "cloning into {} did not produce a git repository",
@@ -369,5 +409,62 @@ mod tests {
             bottom_window_command("/bin/zsh", "a | b; c > d").pop(),
             Some("a | b; c > d".to_string())
         );
+    }
+
+    /// A clone the launcher kills leaves a partial folder behind. The launcher
+    /// owns that folder — it was missing before cloning — so the folder is
+    /// removed instead of lingering as **Blocked**.
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_killed_by_the_timeout_leaves_no_partial_folder() {
+        let _env = crate::config::ENV_LOCK.lock().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "repo-launcher-clone-timeout-{}",
+            std::process::id()
+        ));
+        let bin = base.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // A fake `git` that pretends to clone: leaves junk in the target, then
+        // hangs until the timeout kills it. `exec` so the kill reaches sleep.
+        let stub = bin.join("git");
+        std::fs::write(
+            &stub,
+            "#!/bin/sh\n\
+             /bin/mkdir -p \"$3\"\n\
+             printf partial > \"$3/junk\"\n\
+             exec /bin/sleep 30\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let target = base.join("repo");
+        let entry = Entry {
+            name: "repo".into(),
+            section: "scratch".into(),
+            upstream: "https://example.com/nope.git".into(),
+            cmd: None,
+            path: target.clone(),
+        };
+        let mut log = Logger::new(false);
+
+        let old_path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", &bin);
+        let result = ensure_checkout(&entry, Duration::from_millis(400), &mut log);
+        std::env::set_var("PATH", old_path);
+
+        let Err(error) = result else {
+            panic!("the clone should be killed by the timeout, got: Ok(..)")
+        };
+        assert!(
+            error.contains("did not finish in time"),
+            "the clone should be killed by the timeout, got: {error}"
+        );
+        assert!(
+            !target.exists(),
+            "the partial clone folder should be removed"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
